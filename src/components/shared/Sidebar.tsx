@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   BadgePercent,
+  Ban,
   FileText,
   Headphones,
   LayoutDashboard,
@@ -32,6 +33,7 @@ const menuItems = [
   { icon: Headphones, label: 'Support', href: '/dashboard/support' },
   { icon: TrendingUp, label: 'Forecasting', href: '/dashboard/forecasting' },
   { icon: UsersRound, label: 'User Management', href: '/users' },
+  { icon: Ban, label: 'Block User', href: '/blocked-users' },
   { icon: Settings, label: 'Settings', href: '/dashboard/settings' },
 ];
 
