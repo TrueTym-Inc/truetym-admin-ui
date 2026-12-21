@@ -1,0 +1,10 @@
+{
+  // A new Worker. Attach cdn.truetym.com only during the reviewed cutover.
+  "name": "truetym-image-cdn",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-21",
+  "workers_dev": false,
+  "vars": { "CDN_ORIGIN": "https://cdn.truetym.com" },
+  "r2_buckets": [{ "binding": "IMAGES", "bucket_name": "truetym-landing-page-preview-cache" }],
+  "observability": { "enabled": false },
+}
