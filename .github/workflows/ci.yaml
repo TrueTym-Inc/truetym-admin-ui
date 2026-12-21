@@ -129,6 +129,9 @@ jobs:
           path: node_modules
           key: ${{ runner.os }}-node-${{ env.NODE_VERSION }}-${{ hashFiles('**/package-lock.json') }}
 
+      - name: Test image library (mocked storage only)
+        run: npm run test:image-library
+
       - name: Run Build
         run: npm run build
         env:
