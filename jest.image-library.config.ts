@@ -7,7 +7,10 @@ const config: Config = {
   setupFilesAfterEnv: ['<rootDir>/jest.setup.ts'],
   moduleNameMapper: { '^@/(.*)$': '<rootDir>/src/$1' },
   modulePathIgnorePatterns: ['<rootDir>/.next/'],
-  testMatch: ['<rootDir>/src/features/image-library/components/**/__tests__/*.test.tsx'],
+  testMatch: [
+    '<rootDir>/src/features/image-library/**/__tests__/*.test.tsx',
+    '<rootDir>/src/features/image-library/**/__tests__/*.test.ts',
+  ],
 };
 
 export default nextJest({ dir: './' })(config);

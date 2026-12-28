@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mock, test } from 'node:test';
+import { beforeEach, mock, test } from 'node:test';
 import { readLimited } from '@/features/image-library/server/http';
 import {
   cleanFilename,
@@ -7,6 +7,7 @@ import {
   inspectImage,
   publicImagePath,
 } from '@/features/image-library/server/images';
+import { imageMetadataCache } from '@/features/image-library/server/metadata-cache';
 import { limitImageRequests } from '@/features/image-library/server/rate-limit';
 import { listImages, uploadImage } from '@/features/image-library/server/storage';
 import {
@@ -26,6 +27,8 @@ const png = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=',
   'base64',
 );
+
+beforeEach(() => imageMetadataCache.clear());
 
 test('keeps existing permanent URLs and validates file content', () => {
   assert.equal(publicImagePath(key), '/m/' + key.slice('website-images/'.length));
@@ -142,7 +145,9 @@ test('search stops after 150 objects and reads at most five metadata records con
       lists++;
       assert.equal(command.input.Prefix, 'website-images/');
       return {
-        Contents: Array.from({ length: 50 }, () => ({ Key: key })),
+        Contents: Array.from({ length: 50 }, (_, n) => ({
+          Key: imageKey(`image-${lists}-${n}.png`, 'png'),
+        })),
         IsTruncated: true,
         NextContinuationToken: `next-${lists}`,
       };
@@ -162,6 +167,75 @@ test('search stops after 150 objects and reads at most five metadata records con
     assert.equal(lists, 3);
     assert.equal(reads, 150);
     assert.ok(maximumActive <= 5);
+  } finally {
+    send.mock.restore();
+  }
+});
+
+test('warm searches reuse metadata but still read fresh keys and preserve original filename matching', async () => {
+  let lists = 0;
+  let heads = 0;
+  const send = mock.method(S3Client.prototype, 'send', async (command: unknown) => {
+    if (command instanceof ListObjectsV2Command) {
+      lists++;
+      return { Contents: [{ Key: key, ETag: 'same-etag', Size: 3 }], IsTruncated: false };
+    }
+    assert.ok(command instanceof HeadObjectCommand);
+    heads++;
+    return {
+      Metadata: { originalname: 'Équipe logo.webp' },
+      ContentLength: 3,
+      ContentType: 'image/webp',
+    };
+  });
+  try {
+    const first = await listImages(new URL('http://localhost/api/image-library?q=Équipe'));
+    const second = await listImages(new URL('http://localhost/api/image-library?q=logo'));
+    assert.equal(first.images[0].name, 'Équipe logo.webp');
+    assert.equal(second.images.length, 1);
+    assert.equal(lists, 2);
+    assert.equal(heads, 1);
+  } finally {
+    send.mock.restore();
+  }
+});
+
+test('metadata cache expires, checks revisions and bounds memory', () => {
+  const image = {
+    key,
+    name: 'logo.webp',
+    size: 1,
+    type: 'image/webp',
+    url: 'https://cdn.truetym.com/m/image.webp',
+    uploadedAt: '',
+    uploadedBy: '',
+  };
+  imageMetadataCache.set('first', 'v1', image, 0);
+  assert.equal(imageMetadataCache.get('first', 'v1', 59_999)?.key, key);
+  assert.equal(imageMetadataCache.get('first', 'v1', 60_000), undefined);
+  imageMetadataCache.set('first', 'v1', image, 1);
+  assert.equal(imageMetadataCache.get('first', 'v2', 2), undefined);
+  for (let n = 0; n <= 1000; n++) imageMetadataCache.set(String(n), 'v1', image, 3);
+  assert.equal(imageMetadataCache.get('0', 'v1', 4), undefined);
+  assert.equal(imageMetadataCache.get('1000', 'v1', 4)?.key, key);
+});
+
+test('an aborted listing stops before contacting storage', async () => {
+  const send = mock.method(
+    S3Client.prototype,
+    'send',
+    async (_command: unknown, options: { abortSignal?: AbortSignal }) => {
+      options.abortSignal?.throwIfAborted();
+      throw new Error('Expected aborted signal');
+    },
+  );
+  const controller = new AbortController();
+  controller.abort();
+  try {
+    await assert.rejects(
+      listImages(new URL('http://localhost/api/image-library'), controller.signal),
+      { name: 'AbortError' },
+    );
   } finally {
     send.mock.restore();
   }

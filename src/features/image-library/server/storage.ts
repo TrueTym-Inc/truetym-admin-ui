@@ -9,6 +9,7 @@ import {
   publicImagePath,
   validImageKey,
 } from '@/features/image-library/server/images';
+import { imageMetadataCache } from '@/features/image-library/server/metadata-cache';
 import {
   HeadObjectCommand,
   ListObjectsV2Command,
@@ -50,6 +51,7 @@ function storage() {
     }),
     bucket: required('IMAGE_LIBRARY_R2_BUCKET'),
     cdn: cdn.origin,
+    scope: `${account}/${required('IMAGE_LIBRARY_R2_BUCKET')}/${cdn.origin}`,
   };
 }
 
@@ -74,15 +76,16 @@ function imageItem(
   };
 }
 
-export async function listImages(url: URL): Promise<ImagePage> {
+export async function listImages(url: URL, requestSignal?: AbortSignal): Promise<ImagePage> {
   const query = (url.searchParams.get('q') || '').trim().toLowerCase();
   let cursor = url.searchParams.get('cursor') || undefined;
   if (query.length > 100 || (cursor?.length || 0) > 2048) {
     throw new ImageLibraryError(400, 'Invalid search or page.');
   }
-  const { client, bucket, cdn } = storage();
+  const { client, bucket, cdn, scope } = storage();
   const images: ImageItem[] = [];
-  const signal = AbortSignal.timeout(30_000);
+  const timeout = AbortSignal.timeout(30_000);
+  const signal = requestSignal ? AbortSignal.any([requestSignal, timeout]) : timeout;
   try {
     for (let page = 0; page < (query ? 3 : 1); page++) {
       const result = await client.send(
@@ -101,12 +104,21 @@ export async function listImages(url: URL): Promise<ImagePage> {
       for (let offset = 0; offset < objects.length; offset += 5) {
         const items = await Promise.all(
           objects.slice(offset, offset + 5).map(async (object) => {
+            signal.throwIfAborted();
+            const cacheKey = `${scope}/${object.Key}`;
+            const revision = JSON.stringify([
+              object.ETag,
+              object.Size,
+              object.LastModified?.getTime(),
+            ]);
+            const cached = imageMetadataCache.get(cacheKey, revision);
+            if (cached) return cached;
             try {
               const head = await client.send(
                 new HeadObjectCommand({ Bucket: bucket, Key: object.Key! }),
                 { abortSignal: signal },
               );
-              return imageItem(
+              const item = imageItem(
                 object.Key!,
                 head.ContentLength || 0,
                 head.Metadata || {},
@@ -114,6 +126,8 @@ export async function listImages(url: URL): Promise<ImagePage> {
                 head.LastModified,
                 cdn,
               );
+              imageMetadataCache.set(cacheKey, revision, item);
+              return item;
             } catch (error) {
               if (
                 (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode ===
