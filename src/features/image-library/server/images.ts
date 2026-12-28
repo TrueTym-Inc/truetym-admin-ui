@@ -1,9 +1,11 @@
+import { MAX_IMAGE_BYTES } from '@/features/image-library/limits';
 import { ImageLibraryError as HttpError } from '@/features/image-library/server/http';
 import { imageSize } from 'image-size';
 
+export { MAX_IMAGE_BYTES } from '@/features/image-library/limits';
+
 export const IMAGE_PREFIX = 'website-images/';
 const PUBLIC_IMAGE_PREFIX = '/m/';
-export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const FORMATS: Record<string, { type: string; extension: string }> = {
   jpg: { type: 'image/jpeg', extension: 'jpg' },
   png: { type: 'image/png', extension: 'png' },
@@ -19,7 +21,7 @@ export function inspectImage(bytes: Uint8Array): {
   height: number;
 } {
   if (!bytes.length) throw new HttpError(400, 'Choose a non-empty image.');
-  if (bytes.length > MAX_IMAGE_BYTES) throw new HttpError(413, 'Images must be 10 MB or smaller.');
+  if (bytes.length > MAX_IMAGE_BYTES) throw new HttpError(413, 'Images must be 10 MiB or smaller.');
   try {
     const dimensions = imageSize(bytes);
     const format = FORMATS[dimensions.type || ''];

@@ -9,7 +9,7 @@ export class ImageLibraryError extends Error {
 
 export async function readLimited(request: Request, maximum: number): Promise<Uint8Array> {
   if (Number(request.headers.get('Content-Length')) > maximum) {
-    throw new ImageLibraryError(413, 'Images must be 10 MB or smaller.');
+    throw new ImageLibraryError(413, 'Images must be 10 MiB or smaller.');
   }
   const reader = request.body?.getReader();
   if (!reader) return new Uint8Array();
@@ -22,7 +22,7 @@ export async function readLimited(request: Request, maximum: number): Promise<Ui
       size += value.byteLength;
       if (size > maximum) {
         await reader.cancel();
-        throw new ImageLibraryError(413, 'Images must be 10 MB or smaller.');
+        throw new ImageLibraryError(413, 'Images must be 10 MiB or smaller.');
       }
       chunks.push(value);
     }

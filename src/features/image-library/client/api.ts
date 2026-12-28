@@ -4,9 +4,53 @@ export class ImageApiError extends Error {
   constructor(
     public readonly status: number,
     message: string,
+    public readonly outcomeUncertain = false,
   ) {
     super(message);
   }
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function isImage(value: unknown): value is ImageItem {
+  return (
+    isRecord(value) &&
+    ['key', 'name', 'url', 'type', 'uploadedAt', 'uploadedBy'].every(
+      (key) => typeof value[key] === 'string',
+    ) &&
+    typeof value.size === 'number' &&
+    Number.isFinite(value.size) &&
+    value.size >= 0
+  );
+}
+
+function responseError(status: number, data: unknown, upload: boolean): ImageApiError {
+  const fallback: Record<number, string> = {
+    401: 'Your session has expired. Please sign in again.',
+    403: 'You do not have permission to perform this action.',
+    413: 'The server rejected this file as too large. The library supports 10 MiB per image; ask an administrator to check the server upload limit.',
+    429: 'Too many requests. Wait a minute before trying again.',
+  };
+  const detail = isRecord(data) && typeof data.error === 'string' ? data.error : undefined;
+  const uncertain = upload && (status === 0 || status >= 500);
+  const message = detail || fallback[status] || `The request failed (HTTP ${status}).`;
+  return new ImageApiError(
+    status,
+    uncertain
+      ? `${message} Check the library before retrying; the image may have been saved.`
+      : message,
+    uncertain,
+  );
 }
 
 export async function fetchImages(
@@ -22,10 +66,21 @@ export async function fetchImages(
     cache: 'no-store',
     signal,
   });
-  const data = await response.json();
-  if (!response.ok)
-    throw new ImageApiError(response.status, data.error || 'Unable to load images.');
-  return data;
+  const data = parseJson(await response.text());
+  if (!response.ok) throw responseError(response.status, data, false);
+  if (
+    !isRecord(data) ||
+    !Array.isArray(data.images) ||
+    !data.images.every(isImage) ||
+    !(data.cursor === null || typeof data.cursor === 'string') ||
+    typeof data.searched !== 'boolean'
+  ) {
+    throw new ImageApiError(
+      response.status,
+      'The server returned an invalid image list. Refresh the library.',
+    );
+  }
+  return data as unknown as ImagePage;
 }
 
 export function uploadImage(
@@ -50,17 +105,37 @@ export function uploadImage(
       if (event.lengthComputable) progress(Math.round((event.loaded / event.total) * 100));
     };
     xhr.onload = () => {
-      try {
-        const data = JSON.parse(xhr.responseText);
-        if (xhr.status < 200 || xhr.status >= 300)
-          reject(new ImageApiError(xhr.status, data.error || 'Upload failed.'));
-        else resolve(data.image);
-      } catch {
-        reject(new Error('Unexpected upload response. Refresh the library before retrying.'));
+      const data = parseJson(xhr.responseText);
+      if (xhr.status < 200 || xhr.status >= 300) {
+        reject(responseError(xhr.status, data, true));
+      } else if (!isRecord(data) || !isImage(data.image)) {
+        reject(
+          new ImageApiError(
+            xhr.status,
+            'The server did not confirm the upload. Check the library before retrying; the image may have been saved.',
+            true,
+          ),
+        );
+      } else {
+        resolve(data.image);
       }
     };
-    xhr.onerror = () => reject(new Error('Connection lost. Check the library before retrying.'));
-    xhr.ontimeout = () => reject(new Error('Upload timed out. Check the library before retrying.'));
+    xhr.onerror = () =>
+      reject(
+        new ImageApiError(
+          0,
+          'Connection lost. Check the library before retrying; the image may have been saved.',
+          true,
+        ),
+      );
+    xhr.ontimeout = () =>
+      reject(
+        new ImageApiError(
+          0,
+          'Upload timed out. Check the library before retrying; the image may have been saved.',
+          true,
+        ),
+      );
     xhr.onabort = () => reject(new DOMException('Aborted', 'AbortError'));
     xhr.onloadend = () => signal.removeEventListener('abort', abort);
     signal.addEventListener('abort', abort, { once: true });

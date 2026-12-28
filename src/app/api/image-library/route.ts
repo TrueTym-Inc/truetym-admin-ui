@@ -10,7 +10,7 @@ export async function GET(request: Request): Promise<Response> {
   try {
     const identity = await requireImageIdentity(request);
     limitImageRequests(identity.id, false);
-    return imageJson(await listImages(new URL(request.url)));
+    return imageJson(await listImages(new URL(request.url), request.signal));
   } catch (error) {
     return imageError(error);
   }

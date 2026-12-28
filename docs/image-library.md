@@ -57,6 +57,27 @@ Do not upload test files into the production bucket: use mocked storage for test
 - Uploads/storage calls have timeouts, no automatic upload retries and no recurring
   deployment tasks. User retries are explicit. On a network timeout, refresh the
   library before retrying because the write may already have completed.
+- Upload errors preserve HTTP status even when a proxy returns HTML. A 413 explains
+  the server upload limit instead of reporting a JSON parsing error. Both client and
+  application enforce 10 MiB; deployment proxies must permit that request size too.
+  A malformed success response, connection loss, timeout or server error is marked
+  unconfirmed. Check the library and confirm the image is missing before retrying;
+  unconfirmed entries are excluded from bulk retry. Never silently re-upload them.
+- Completed entries retain copy links until the next selection and do not consume
+  the next batch's capacity. Failed entries can be removed, explicitly retried, or
+  reselected. Partial batches show uploaded, failed and unconfirmed counts. Upload
+  controls unlock when the upload requests finish; library refresh errors are shown
+  separately and never turn a saved upload into a failed one. A search filter remains
+  active after upload, with an explicit clear-search action to reveal new images.
+- Recent search results remain in the authenticated user's query cache for two
+  minutes (fresh for 30 seconds). Upload completion invalidates these results.
+  Every list/search still lists current R2 keys, but a bounded per-process cache
+  reuses metadata for up to one minute, separated by account/bucket/CDN and checked
+  against object ETag/size/last-modified. It stores at most 1,000 metadata records,
+  not image bytes or credentials. API responses remain private/no-store and each
+  request still passes authentication and rate limits. A cold search retains the
+  150-object scan and five-at-a-time metadata reads; multiple replicas have separate
+  caches. Abandoned listing requests pass their abort signal to storage operations.
 - Per-process request windows permit 30 uploads and 60 lists per user per minute.
   The map is bounded and expires entries. For multiple replicas add an ingress/shared
   rate limit; these windows are not a distributed quota.
@@ -86,6 +107,17 @@ and direct publication would lose the established `/m/` mapping. Deleting a GitH
 repository does not delete its running Worker; retire infrastructure explicitly.
 
 ## Local checks
+
+The library UI uses Framer Motion for the floating search toolbar, upload queue,
+and card interactions, respecting the device's reduced-motion setting. The same
+search input moves into a floating toolbar after its original position scrolls
+out of view; its value and focus are retained. Back-to-top controls return to the
+page heading. The toolbar is bounded to the content column on resize.
+
+Upload selection errors stay visible until dismissed or a new selection is made.
+The queue can be collapsed without removing selected files. File statuses,
+batch transfer progress, and saved URL actions remain available. Image cards
+show temporary copy confirmation and a fallback if their CDN preview fails.
 
 `npm run test:image-library` runs isolated authentication, storage, input-validation
 and CDN tests with fake credentials and mocked storage. `npx tsc --noEmit` and the
