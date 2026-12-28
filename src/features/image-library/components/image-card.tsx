@@ -72,7 +72,13 @@ export function ImageCard({ image }: { image: ImageItem }) {
         </h3>
         <p className="mt-1 text-xs text-gray-500">
           {(image.size / 1024).toFixed(1)} KB ·{' '}
-          {image.uploadedAt ? new Date(image.uploadedAt).toLocaleDateString() : 'Saved image'}
+          {image.uploadedAt
+            ? new Date(image.uploadedAt).toLocaleDateString('en-GB', {
+                day: 'numeric',
+                month: 'short',
+                year: 'numeric',
+              })
+            : 'Saved image'}
         </p>
         <div className="mt-3 flex items-center overflow-hidden rounded-lg border border-gray-200 bg-gray-50 focus-within:border-teal-400 focus-within:ring-2 focus-within:ring-teal-100">
           <input
