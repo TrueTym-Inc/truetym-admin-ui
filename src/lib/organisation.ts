@@ -61,3 +61,10 @@ export const extendTrial = (id: string, payload: ExtendPayload) =>
 
 export const extendSubscription = (id: string, payload: ExtendPayload) =>
   patchJson(`/organisations/${id}/extend-subscription`, payload);
+
+// Both take the NEW TOTAL number of seats (not the number to add). Increase only.
+export const increaseSeats = (id: string, totalSeats: number) =>
+  patchJson(`/organisations/${id}/increase-seats`, { total_seats: totalSeats });
+
+export const increaseGeoTrackingSeats = (id: string, totalSeats: number) =>
+  patchJson(`/organisations/${id}/increase-geo-tracking-seats`, { total_seats: totalSeats });

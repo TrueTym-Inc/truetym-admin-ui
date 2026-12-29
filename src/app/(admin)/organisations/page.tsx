@@ -16,6 +16,7 @@ import {
   Clock3,
   CreditCard,
   Fingerprint,
+  MapPin,
   MinusCircle,
   MoreHorizontal,
   Pause,
@@ -24,6 +25,7 @@ import {
   Search,
   TimerOff,
   Trash2,
+  UserPlus,
   Users,
   XCircle,
   Zap,
@@ -36,6 +38,8 @@ import {
   extendSubscription,
   extendTrial,
   fetchOrganizations,
+  increaseGeoTrackingSeats,
+  increaseSeats,
   updateSubscriptionMode,
 } from '@/lib/organisation';
 import { Button } from '@/components/ui/button';
@@ -94,6 +98,12 @@ const TABLE_COLUMN_COUNT = 8;
 // Subscription status set by the cron when a trial / plan runs out
 const INACTIVE_SUB_STATUS = RazorPaySubscriptionStatusEnum.expired; // 107
 
+// Statuses where seats can be added — keep in sync with SEAT_INCREASE_STATUSES on the backend
+const SEAT_INCREASE_STATUSES = ['active', 'trial', 'authenticated', 'pending_cancel'];
+
+// Same upper limit as IncreaseSeatsDto on the backend
+const MAX_SEATS = 100000;
+
 // RZP states that deserve a warning dot on the status icon
 const RZP_WARN_STATES: number[] = [
   RazorPaySubscriptionStatusEnum.pending,
@@ -149,6 +159,8 @@ interface OrgRow extends Organization {
   nextPlan: NextPlan | null;
   pricing: { userCount: number; monthlyCost: number; yearlyCost: number };
   isSeatAvailable: boolean;
+  /** Seats on the active Geo Tracking add-on. null = Geo Tracking is not enabled. */
+  geo_tracking_seats?: number | null;
   onboarding_date?: number;
   /** Backend-computed fallback end date (used when trial_end_at / current_end are 0) */
   last_active_date?: number | null;
@@ -287,6 +299,9 @@ function resolveOrgState(org: OrgRow) {
     // Allow extend subscription for active, pending_cancel, AND expired
     canExtendSubscription:
       orgStatus === 'active' || orgStatus === 'pending_cancel' || orgStatus === 'inactive',
+    canIncreaseSeats: SEAT_INCREASE_STATUSES.includes(orgStatus),
+    // Only when the Geo Tracking add-on is active for this organisation
+    canIncreaseGeoSeats: typeof org.geo_tracking_seats === 'number',
   };
 }
 
@@ -591,6 +606,105 @@ function ExtendDialog({
 }
 
 // ---------------------------------------------------------------------------
+// IncreaseSeatsDialog — organisation seats or Geo Tracking seats, increase only
+// ---------------------------------------------------------------------------
+
+type SeatKind = 'organisation' | 'geo_tracking';
+
+interface SeatsState {
+  org: OrgRow;
+  kind: SeatKind;
+}
+
+function IncreaseSeatsDialog({
+  state,
+  onClose,
+  onSubmit,
+  submitting,
+  errorMessage,
+}: Readonly<{
+  state: SeatsState;
+  onClose: () => void;
+  onSubmit: (totalSeats: number) => void;
+  submitting: boolean;
+  errorMessage: string | null;
+}>) {
+  const [seatsToAdd, setSeatsToAdd] = useState<string>('5');
+
+  const { org, kind } = state;
+  const isGeo = kind === 'geo_tracking';
+  const currentSeats = Number((isGeo ? org.geo_tracking_seats : org.total_licences) ?? 0);
+  const add = Number(seatsToAdd);
+  const newTotal = currentSeats + add;
+  const isValid = Number.isInteger(add) && add >= 1 && newTotal <= MAX_SEATS;
+
+  return (
+    <Dialog open onOpenChange={(o: any) => !o && !submitting && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Increase {isGeo ? 'Geo Tracking seats' : 'seats'}</DialogTitle>
+          <DialogDescription>
+            {org.org_name} · current seats{' '}
+            <span className="font-medium text-black">{currentSeats}</span>
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-2 py-2">
+          <Label htmlFor="seats-to-add">Seats to add</Label>
+          <div className="flex gap-2">
+            {[5, 10, 25, 50].map((n) => (
+              <Button
+                key={n}
+                type="button"
+                variant={add === n ? 'default' : 'outline'}
+                size="sm"
+                onClick={() => setSeatsToAdd(String(n))}
+              >
+                +{n}
+              </Button>
+            ))}
+          </div>
+          <Input
+            id="seats-to-add"
+            type="number"
+            min={1}
+            step={1}
+            value={seatsToAdd}
+            onChange={(e) => setSeatsToAdd(e.target.value)}
+          />
+          {isValid ? (
+            <p className="text-xs text-black">
+              New total: <span className="font-semibold">{newTotal}</span> seats
+            </p>
+          ) : (
+            <p className="text-xs text-red-600">
+              Enter a whole number of 1 or more (maximum total {MAX_SEATS}).
+            </p>
+          )}
+          <p className="text-xs text-black">
+            Seats can only be increased. This does not charge the customer or change Razorpay.
+          </p>
+          {errorMessage && (
+            <p role="alert" className="text-sm text-red-600">
+              {errorMessage}
+            </p>
+          )}
+        </div>
+
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose} disabled={submitting}>
+            Cancel
+          </Button>
+          <Button onClick={() => onSubmit(newTotal)} disabled={submitting || !isValid}>
+            {submitting ? 'Saving…' : 'Increase seats'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Pagination — numbered buttons with ellipsis
 // ---------------------------------------------------------------------------
 
@@ -728,6 +842,7 @@ const TD = 'px-3 py-2.5 align-middle text-sm text-black';
 interface OrgTableRowProps {
   org: OrgRow;
   onExtend: (org: OrgRow, kind: 'trial' | 'subscription') => void;
+  onIncreaseSeats: (org: OrgRow, kind: SeatKind) => void;
   onToggleMode: (org: OrgRow) => void;
   modePending: boolean;
   isSuperAdmin: boolean;
@@ -737,6 +852,7 @@ interface OrgTableRowProps {
 function OrgTableRow({
   org,
   onExtend,
+  onIncreaseSeats,
   onToggleMode,
   modePending,
   isSuperAdmin,
@@ -782,6 +898,11 @@ function OrgTableRow({
           {seatsUsed}
         </span>
         <span>/{seatsTotal ?? '—'}</span>
+        {state.canIncreaseGeoSeats && (
+          <div title="Geo Tracking seats" className="text-xs">
+            Geo: {org.geo_tracking_seats}
+          </div>
+        )}
       </td>
 
       {/* Period start / end */}
@@ -822,6 +943,20 @@ function OrgTableRow({
               <DropdownMenuItem onClick={() => onExtend(org, 'subscription')}>
                 <CalendarPlus className="mr-2 h-4 w-4" />
                 Extend subscription
+              </DropdownMenuItem>
+            )}
+
+            {state.canIncreaseSeats && (
+              <DropdownMenuItem onClick={() => onIncreaseSeats(org, 'organisation')}>
+                <UserPlus className="mr-2 h-4 w-4" />
+                Increase seats
+              </DropdownMenuItem>
+            )}
+
+            {state.canIncreaseGeoSeats && (
+              <DropdownMenuItem onClick={() => onIncreaseSeats(org, 'geo_tracking')}>
+                <MapPin className="mr-2 h-4 w-4" />
+                Increase Geo Tracking seats
               </DropdownMenuItem>
             )}
 
@@ -1001,6 +1136,7 @@ export default function OrganisationPage() {
     trialStatus: 'all',
   });
   const [extendState, setExtendState] = useState<ExtendState>({ org: null, kind: 'trial' });
+  const [seatsState, setSeatsState] = useState<SeatsState | null>(null);
 
   const queryKey = ['organizations', pageNumber, pageSize, filters] as const;
 
@@ -1046,6 +1182,32 @@ export default function OrganisationPage() {
       setExtendState({ org: null, kind: 'trial' });
       invalidate();
     },
+  });
+
+  const seatsMut = useMutation({
+    mutationFn: async ({
+      id,
+      kind,
+      totalSeats,
+    }: {
+      id: string;
+      kind: SeatKind;
+      totalSeats: number;
+    }) => {
+      const res: any = await (kind === 'geo_tracking'
+        ? increaseGeoTrackingSeats(id, totalSeats)
+        : increaseSeats(id, totalSeats));
+      if (res?.succeeded === false) {
+        throw new Error([res.message].flat().join(', ') || 'Failed to increase seats');
+      }
+      return res;
+    },
+    onSuccess: () => {
+      setSeatsState(null);
+      invalidate();
+    },
+    // The seat count on screen may be out of date — reload it
+    onError: invalidate,
   });
 
   const modeMut = useMutation({
@@ -1134,6 +1296,10 @@ export default function OrganisationPage() {
                     key={org.id}
                     org={org}
                     onExtend={(o, kind) => setExtendState({ org: o, kind })}
+                    onIncreaseSeats={(o, kind) => {
+                      seatsMut.reset();
+                      setSeatsState({ org: o, kind });
+                    }}
                     onToggleMode={(o) => {
                       const st = resolveOrgState(o);
                       modeMut.mutate({
@@ -1169,6 +1335,23 @@ export default function OrganisationPage() {
             }}
           />
         </div>
+      )}
+
+      {/* Increase seats dialog */}
+      {seatsState && (
+        <IncreaseSeatsDialog
+          state={{
+            ...seatsState,
+            // Use the refreshed row, so "current seats" is right after a failed save
+            org: organizations.find((o) => o.id === seatsState.org.id) ?? seatsState.org,
+          }}
+          submitting={seatsMut.isPending}
+          errorMessage={seatsMut.error?.message ?? null}
+          onClose={() => setSeatsState(null)}
+          onSubmit={(totalSeats) =>
+            seatsMut.mutate({ id: seatsState.org.id, kind: seatsState.kind, totalSeats })
+          }
+        />
       )}
 
       {/* Extend dialog */}
